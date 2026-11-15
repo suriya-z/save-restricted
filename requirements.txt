@@ -5,7 +5,7 @@ flask>=3.0.2
 psycopg2-binary>=2.9.9
 aiohttp>=3.9.3
 hachoir>=3.2.0
-pillow>=10.2.0
+pillow>=13.0.0
 
 # Development & Testing
 pytest>=8.0.0
