@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: save-restricted-bot
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python bot.py
+    plan: free
+    region: singapore
+    envVars:
+      - key: API_ID
+        sync: false
+      - key: API_HASH
+        sync: false
+      - key: BOT_TOKEN
+        sync: false
+      - key: SESSION_STRING
+        sync: false
+      - key: SUPABASE_DB_URL
+        sync: false
+      - key: LOG_CHANNEL
+        sync: false
+      - key: LINK_LOG_CHANNEL
+        sync: false
+      - key: OWNER_IDS
+        sync: false
+      - key: PORT
+        value: 8080
+      - key: PYTHON_VERSION
+        value: 3.11.0

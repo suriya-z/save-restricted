@@ -1,151 +1,147 @@
-<div align="center">
+# Restricted Content Saver Engine
 
-![Header Banner](https://capsule-render.vercel.app/api?type=waving&color=0:0d1117,50:161b22,100:21262d&height=180&section=header&text=RESTRICTED%20CONTENT%20SAVER&fontSize=34&fontColor=58a6ff)
-
-[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org)
-[![Pyrogram](https://img.shields.io/badge/Pyrogram-v2.0-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://docs.pyrogram.org)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Supabase-336791?style=for-the-badge&logo=postgresql&logoColor=white)](https://supabase.com)
-[![FFmpeg](https://img.shields.io/badge/FFmpeg-Engine-0078D4?style=for-the-badge&logo=ffmpeg&logoColor=white)](https://ffmpeg.org)
-[![Render](https://img.shields.io/badge/Render-Live_Deploy-46E3B7?style=for-the-badge&logo=render&logoColor=white)](https://render.com)
+High-performance asynchronous Telegram content pipeline engineered with Pyrogram v2, in-memory RAM streaming, zero-byte cloud caching, and Supabase PostgreSQL persistence.
 
 ---
 
-</div>
+## Technical Highlights
 
-> [!IMPORTANT]
-> **Zero-Trace Protocol**: Downloaded media files delivered to regular users automatically self-destruct after **5 minutes** (300 seconds). Owner downloads are exempt.
-
----
-
-## Core Capabilities
-
-| Module | Operational Scope |
-| :--- | :--- |
-| **MediaPipeline** | Zero-Byte Cloud Cache intercept, RAM-only streaming ($\le 75\text{MB}$), and Hydra multi-connection sharding ($> 75\text{MB}$). |
-| **AccessEngine** | Enforces Owner God Mode bypass, Gold tier feature locks (`/album`, `/dump`), and Free single/daily limits. |
-| **Swarm Session Pool** | Multiplexes download traffic across active donated Telegram accounts with automated FloodWait backoff. |
-| **Auto-Destruct Engine** | Background scheduler automatically purges delivered media after 300 seconds. |
-| **FFmpeg Processor** | Extracts duration, resolution, and generates crisp video thumbnail previews. |
-| **Timed Broadcast** | Owner broadcast with duration timers (5m, 6hr, 2d) and auto-unpinning. |
-| **Vanishing Links** | User post-link messages self-delete automatically upon download start. |
+- **RAM-Only In-Memory Streaming**: Media under 75MB streams directly through memory buffers (`io.BytesIO`), bypassing disk write overhead entirely.
+- **Zero-Byte Cloud Caching**: Resolved media is mirrored to a dedicated cloud storage channel; repeat link requests trigger instant server-side copying with zero server bandwidth or local storage consumption.
+- **Hydra Downloader Sharding**: Media over 75MB leverages parallel multi-connection chunked streaming for accelerated transfers.
+- **Multi-Session Swarm Pool**: Distributes retrieval operations across active donor user sessions to mitigate rate limits and prevent `FloodWait` locks.
+- **Zero-Trace Auto-Destruct**: Delivered user media automatically purges after a configurable 300-second window.
+- **Tiered Quota & Access Enforcement**: PostgreSQL-backed atomic daily bandwidth tracking and licensing tier restrictions (`free` vs `gold`).
+- **Render Keep-Alive Endpoint**: Built-in lightweight Flask health daemon enabling 24/7 web service execution on container platforms.
 
 ---
 
-## System Architecture & Pipeline
+## Architectural Data Flow
 
-| Step | Component | Operational Details |
-| :---: | :--- | :--- |
-| **01** | **Ingestion** | Post link received $\rightarrow$ Validated & enqueued in Async Download Queue |
-| **02** | **Cache Intercept** | Checks `LOG_CHANNEL` for identical post $\rightarrow$ Instant server-side 0-byte copy |
-| **03** | **Swarm Retrieval** | Active Swarm Account fetches media stream from Telegram servers (RAM pipe or Hydra) |
-| **04** | **FFmpeg Processing** | Probes video duration, resolution & extracts video thumbnail frame |
-| **05** | **Delivery & Mirror** | Bot uploads & delivers media to user; mirrors to `LOG_CHANNEL` for future cache hits |
-| **06** | **Zero-Trace Purge** | Automated 300s timer purges delivered media from user chat |
-
----
-
-## Quick Start (Local Setup)
-
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/suriya-z/save-restricted.git
-   cd save-restricted
-   ```
-
-2. **Install dependencies:**
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-3. **Configure Environment:**
-   ```bash
-   cp .env.example .env
-   ```
-   Fill in your API credentials and Supabase database URL in `.env`.
-
-4. **Generate User Session String (if needed):**
-   ```bash
-   python generate_session.py
-   ```
-   Follow the interactive terminal prompts and copy the output into `SESSION_STRING` in `.env`.
-
-5. **Run the Test Suite:**
-   ```bash
-   python -m pytest tests/ -v
-   ```
-
-6. **Launch the Bot:**
-   ```bash
-   python bot.py
-   ```
+```
+[ Telegram Post Link ]
+          │
+          ▼
+   AccessEngine Check ──(Exceeds Quota)──► Reject with Alert
+          │ (Authorized)
+          ▼
+   Link Cache Probe ───(Cache Hit)──────► Server-Side 0-Byte Copy ──► Delivered
+          │ (Cache Miss)
+          ▼
+   Swarm Session Pool ──► Fetch Stream
+          │
+     Size <= 75MB ?
+     ├── Yes ──► In-Memory BytesIO Buffer
+     └── No  ──► Chunked Hydra Disk Pipeline
+          │
+          ▼
+   FFmpeg Metadata Probe (Thumbnail & Duration Extraction)
+          │
+          ▼
+   Delivery & Mirroring to Cloud Cache Channel
+          │
+          ▼
+   Zero-Trace Scheduler (Purge message after 300s)
+```
 
 ---
 
-## Environment Variables
+## Repository Structure
 
-| Variable | Required | Default | Description |
-| :--- | :---: | :---: | :--- |
-| `API_ID` | **Yes** | — | Telegram API ID from [my.telegram.org](https://my.telegram.org) |
-| `API_HASH` | **Yes** | — | Telegram API Hash from [my.telegram.org](https://my.telegram.org) |
-| `BOT_TOKEN` | **Yes** | — | Telegram Bot Token from [@BotFather](https://t.me/BotFather) |
-| `SESSION_STRING` | **Yes** | — | Primary Pyrogram v2 User Session String (`python generate_session.py`) |
-| `SUPABASE_DB_URL` | **Yes** | — | Supabase / PostgreSQL Connection URI (`postgresql://postgres:...`) |
-| `OWNER_IDS` | No | — | Comma-separated numeric User IDs with permanent Owner God Mode |
-| `LOG_CHANNEL` | Recommended | — | Private channel ID (`-100...`) for zero-byte cache lookups & album buffers |
-| `LINK_LOG_CHANNEL`| No | — | Private channel ID (`-100...`) for link metadata audit logging |
-| `PORT` | No | `8080` | Keep-alive health check server port for Render / Docker deployments |
+```
+├── bot.py               # Main event loop and message dispatch handlers
+├── access_engine.py     # Tier management, permissions, and quota tracking
+├── media_pipeline.py    # RAM buffer streaming and cloud cache coordination
+├── memory_injector.py   # Hydra downloader and MTProto session patcher
+├── swarm_pool.py        # Donated account rotation and FloodWait mitigation
+├── web_server.py        # Health probe daemon for container environments
+├── database.py          # Supabase PostgreSQL connection pooler and queries
+├── helpers.py           # FFmpeg extractors and media cleanup utilities
+├── render.yaml          # Render Infrastructure-as-Code Blueprint
+├── Procfile             # Process type definition for container runtimes
+└── tests/               # Comprehensive pytest test suite
+```
+
+---
+
+## Environment Configuration
+
+Configure the following parameters in your deployment environment or local `.env`:
+
+| Key | Description | Type |
+|---|---|---|
+| `API_ID` | Telegram API identifier from my.telegram.org | Integer |
+| `API_HASH` | Telegram API hash token from my.telegram.org | String |
+| `BOT_TOKEN` | Bot credentials issued by @BotFather | String |
+| `SESSION_STRING` | Primary Pyrogram v2 user session string | String |
+| `SUPABASE_DB_URL` | PostgreSQL connection pooler URI | Connection String |
+| `LOG_CHANNEL` | Channel ID for zero-byte cloud caching | Integer (`-100...`) |
+| `LINK_LOG_CHANNEL` | Channel ID for audit metadata logging | Integer (`-100...`) |
+| `OWNER_IDS` | Telegram User IDs granted administrative control | Comma-delimited IDs |
+| `PORT` | Health probe server port (default: `8080`) | Integer |
+
+---
+
+## Deployment Instructions
+
+### Option 1: Render (Automated Blueprint)
+
+This repository includes a native `render.yaml` specification:
+
+1. Fork this repository to your GitHub account.
+2. In the Render Dashboard, click **New +** and select **Blueprint**.
+3. Connect your repository. Render will automatically configure the Python environment, dependencies, and health check port.
+4. Input your environment variables when prompted and deploy.
+
+### Option 2: Dedicated Server / Linux VPS
+
+```bash
+# 1. Clone the repository
+git clone https://github.com/suriya-z/save-restricted.git
+cd save-restricted
+
+# 2. Set up virtual environment and install dependencies
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+
+# 3. Create .env file with your credentials
+cp .env.example .env
+
+# 4. Verify test suite
+pytest tests/ -v
+
+# 5. Execute bot process
+python3 bot.py
+```
 
 ---
 
 ## Command Reference
 
-### Owner Commands (`is_admin`)
+### Administrative Operations
+- `/cmds` — Display administrative control panel
+- `/stats` — Query runtime engine metrics, memory, and database status
+- `/broadcast <duration> <text>` — Transmit timed announcement with auto-unpin
+- `/ban <user_id>` / `/unban <user_id>` — Modify access permissions
+- `/genkey <tier>` — Generate cryptographic license keys
+- `/donate_account` — Attach supplementary session to Swarm Pool
 
-| Command | Description |
-| :--- | :--- |
-| `/cmds` | Display owner dashboard & command menu |
-| `/broadcast [duration] <text>` | Broadcast message to all users & auto-pin (5m, 6hr, 2d) |
-| `/stats` | View server CPU, RAM, database metrics & download counts |
-| `/users` | List all registered user IDs |
-| `/ban <user_id>` | Ban user from accessing the bot |
-| `/unban <user_id>` | Restore user access |
-| `/genkey <tier>` | Generate premium redeem license key |
-| `/donate_account` | Add Telegram session string to Swarm Pool |
-
-### User Commands
-
-| Command | Description |
-| :--- | :--- |
-| `/start` | Start bot & view quick-start instructions |
-| `/myplan` | View subscription plan & remaining quota |
-| `/redeem <key>` | Redeem premium license key |
-| `/login` | Connect personal Telegram session |
-| `/logout` | Remove personal Telegram session |
-| `/mysaved` | View saved download history |
-| `/dump <link>` | Batch download post range (Gold tier exclusive) |
-| `/album <link>` | Download grouped media album (Gold tier exclusive) |
-| `/watch <link>` | Enable 24/7 channel auto-forwarder |
+### General User Operations
+- `/start` — Initialize bot interaction and view quota status
+- `/myplan` — Inspect daily bandwidth consumption and plan limits
+- `/redeem <key>` — Activate subscription tier key
+- `/login` / `/logout` — Manage personal MTProto session strings
+- `/mysaved` — View personal saved download index
+- `/album <link>` — Download grouped media albums (Gold Tier)
+- `/dump <link>` — Batch-retrieve channel post ranges (Gold Tier)
 
 ---
 
-## One-Click Deployment (Render)
+## Verification & Testing
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com)
+Execute the test suite to validate database pooling, quota reset boundaries, and media pipeline sharding:
 
-1. Fork this repository to your GitHub account.
-2. In the Render Dashboard, select **New +** $\rightarrow$ **Web Service**.
-3. Connect your repository.
-4. Set the following configuration:
-   - **Environment**: `Python 3`
-   - **Build Command**: `pip install -r requirements.txt`
-   - **Start Command**: `python bot.py`
-5. Under **Environment Variables**, add all required variables from [Environment Variables](#environment-variables).
-6. Deploy! Render will detect the keep-alive health check on port `8080`.
-
----
-
-<div align="center">
-
-High-Performance Restricted Content Management Engine.
-
-</div>
+```bash
+pytest tests/ -v
+```
