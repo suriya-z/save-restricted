@@ -3,7 +3,7 @@ tgcrypto>=1.2.5
 python-dotenv>=1.0.1
 flask>=3.0.2
 psycopg2-binary>=2.9.9
-aiohttp>=3.9.3
+aiohttp>=3.14.5
 hachoir>=3.2.0
 pillow>=10.2.0
 
