@@ -13,9 +13,13 @@ jobs:
         run: git clone --depth 1 https://github.com/Shine8592/instabox-guard.git /tmp/instabox-guard
 
       - name: Ping public health endpoint (reset 30m idle timer)
-        if: ${{ secrets.INSTABOX_PUBLIC_URL != '' }}
+        env:
+          INSTABOX_PUBLIC_URL: ${{ secrets.INSTABOX_PUBLIC_URL }}
         continue-on-error: true
-        run: curl -fsS --max-time 20 "${{ secrets.INSTABOX_PUBLIC_URL }}" || true
+        run: |
+          if [ -n "$INSTABOX_PUBLIC_URL" ]; then
+            curl -fsS --max-time 20 "$INSTABOX_PUBLIC_URL" || true
+          fi
 
       - name: Run instabox-guard
         env:
