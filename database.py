@@ -39,64 +39,83 @@ def get_conn():
         finally:
             conn.close()
 
+def _schema_ready(cur) -> bool:
+    """Return True if all expected tables and upgraded users columns already exist."""
+    expected_tables = {"users", "stats", "premium_keys", "link_cache", "donated_sessions"}
+    cur.execute(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public';"
+    )
+    existing_tables = {row["table_name"] for row in cur.fetchall()}
+    if not expected_tables.issubset(existing_tables):
+        return False
+
+    expected_cols = {"session_string", "silent", "tier", "daily_bytes", "last_used_date", "premium_expiry"}
+    cur.execute(
+        "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users';"
+    )
+    existing_cols = {row["column_name"] for row in cur.fetchall()}
+    return expected_cols.issubset(existing_cols)
+
 def init_db():
     """Create tables if they don't exist. Called once on bot startup."""
     try:
         with get_conn() as conn:
             with conn.cursor() as cur:
-                cur.execute("""
-                    CREATE TABLE IF NOT EXISTS users (
-                        user_id BIGINT PRIMARY KEY,
-                        username TEXT,
-                        banned BOOLEAN DEFAULT FALSE,
-                        session_string TEXT,
-                        silent BOOLEAN DEFAULT FALSE,
-                        tier TEXT DEFAULT 'free',
-                        daily_bytes BIGINT DEFAULT 0,
-                        last_used_date DATE DEFAULT CURRENT_DATE,
-                        premium_expiry TIMESTAMP DEFAULT NULL
-                    );
-                """)
-                # Ensure columns exist if upgrading from an older schema
-                cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS session_string TEXT;")
-                cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS silent BOOLEAN DEFAULT FALSE;")
-                cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS tier TEXT DEFAULT 'free';")
-                cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS daily_bytes BIGINT DEFAULT 0;")
-                cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_used_date DATE DEFAULT CURRENT_DATE;")
-                cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_expiry TIMESTAMP DEFAULT NULL;")
-                
-                cur.execute("""
-                    CREATE TABLE IF NOT EXISTS stats (
-                        key TEXT PRIMARY KEY,
-                        value BIGINT DEFAULT 0
-                    );
-                """)
+                # Skip DDL when schema is already complete so non-owner runtime roles can boot cleanly.
+                if not _schema_ready(cur):
+                    cur.execute("""
+                        CREATE TABLE IF NOT EXISTS users (
+                            user_id BIGINT PRIMARY KEY,
+                            username TEXT,
+                            banned BOOLEAN DEFAULT FALSE,
+                            session_string TEXT,
+                            silent BOOLEAN DEFAULT FALSE,
+                            tier TEXT DEFAULT 'free',
+                            daily_bytes BIGINT DEFAULT 0,
+                            last_used_date DATE DEFAULT CURRENT_DATE,
+                            premium_expiry TIMESTAMP DEFAULT NULL
+                        );
+                    """)
+                    # Ensure columns exist if upgrading from an older schema
+                    cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS session_string TEXT;")
+                    cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS silent BOOLEAN DEFAULT FALSE;")
+                    cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS tier TEXT DEFAULT 'free';")
+                    cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS daily_bytes BIGINT DEFAULT 0;")
+                    cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_used_date DATE DEFAULT CURRENT_DATE;")
+                    cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_expiry TIMESTAMP DEFAULT NULL;")
+                    
+                    cur.execute("""
+                        CREATE TABLE IF NOT EXISTS stats (
+                            key TEXT PRIMARY KEY,
+                            value BIGINT DEFAULT 0
+                        );
+                    """)
+                    
+                    cur.execute("""
+                        CREATE TABLE IF NOT EXISTS premium_keys (
+                            key_string TEXT PRIMARY KEY,
+                            tier TEXT NOT NULL,
+                            days INT NOT NULL,
+                            used_by BIGINT DEFAULT NULL,
+                            used_at TIMESTAMP DEFAULT NULL
+                        );
+                    """)
+                    
+                    cur.execute("""
+                        CREATE TABLE IF NOT EXISTS link_cache (
+                            link_hash TEXT PRIMARY KEY,
+                            log_msg_id BIGINT NOT NULL
+                        );
+                    """)
+                    cur.execute("""
+                        CREATE TABLE IF NOT EXISTS donated_sessions (
+                            user_id BIGINT PRIMARY KEY,
+                            session_string TEXT NOT NULL
+                        );
+                    """)
                 cur.execute("""
                     INSERT INTO stats (key, value) VALUES ('downloads', 0)
                     ON CONFLICT (key) DO NOTHING;
-                """)
-                
-                cur.execute("""
-                    CREATE TABLE IF NOT EXISTS premium_keys (
-                        key_string TEXT PRIMARY KEY,
-                        tier TEXT NOT NULL,
-                        days INT NOT NULL,
-                        used_by BIGINT DEFAULT NULL,
-                        used_at TIMESTAMP DEFAULT NULL
-                    );
-                """)
-                
-                cur.execute("""
-                    CREATE TABLE IF NOT EXISTS link_cache (
-                        link_hash TEXT PRIMARY KEY,
-                        log_msg_id BIGINT NOT NULL
-                    );
-                """)
-                cur.execute("""
-                    CREATE TABLE IF NOT EXISTS donated_sessions (
-                        user_id BIGINT PRIMARY KEY,
-                        session_string TEXT NOT NULL
-                    );
                 """)
             conn.commit()
         print("[DB] Database initialized (Supabase PostgreSQL)")

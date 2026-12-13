@@ -49,3 +49,25 @@ async def test_hydra_downloader_rejects_corrupted_shards():
     
     # Verify traversal was sanitized and no file was left in root
     assert not os.path.exists("traversal_test.mp4")
+
+def test_init_db_skips_ddl_when_schema_ready():
+    import database
+    mock_cur = MagicMock()
+    mock_cur.fetchall.side_effect = [
+        [{"table_name": t} for t in ("users", "stats", "premium_keys", "link_cache", "donated_sessions")],
+        [{"column_name": c} for c in ("session_string", "silent", "tier", "daily_bytes", "last_used_date", "premium_expiry")],
+    ]
+    mock_conn = MagicMock()
+    mock_conn.cursor.return_value.__enter__.return_value = mock_cur
+    mock_conn.cursor.return_value.__exit__.return_value = False
+    mock_ctx = MagicMock()
+    mock_ctx.__enter__.return_value = mock_conn
+    mock_ctx.__exit__.return_value = False
+
+    with patch("database.get_conn", return_value=mock_ctx):
+        database.init_db()
+
+    executed_sql = "\n".join(call.args[0] for call in mock_cur.execute.call_args_list)
+    assert "ALTER TABLE" not in executed_sql
+    assert "CREATE TABLE" not in executed_sql
+    assert "INSERT INTO stats" in executed_sql
