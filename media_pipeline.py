@@ -1,6 +1,13 @@
 import os
+from types import SimpleNamespace
 from typing import Optional, Any
-from helpers import download_media_adaptive, cleanup_media, get_video_metadata, schedule_auto_delete
+from helpers import (
+    download_media_adaptive,
+    cleanup_media,
+    get_video_metadata,
+    schedule_auto_delete,
+    bot_api_copy_message,
+)
 
 class MediaPipeline:
     """
@@ -52,7 +59,14 @@ class MediaPipeline:
                         await schedule_auto_delete(self.bot, target_chat_id, sent.id, 300)
                     return sent
                 except Exception as e:
-                    print(f"Cache copy failed, falling back to download: {e}")
+                    try:
+                        copied_id = await bot_api_copy_message(target_chat_id, self.log_channel, cached_log_id)
+                        if copied_id:
+                            if not is_admin:
+                                await schedule_auto_delete(self.bot, target_chat_id, copied_id, 300)
+                            return SimpleNamespace(id=copied_id)
+                    except Exception as api_err:
+                        print(f"Cache copy failed, falling back to download: {e} / {api_err}")
 
         # 2. Extract media metadata
         media = (
@@ -178,7 +192,12 @@ class MediaPipeline:
                     if log_sent:
                         self.cache.save_cached_link(chat_id, msg_id, log_sent.id)
                 except Exception as log_err:
-                    print(f"Failed to copy to log channel: {log_err}")
+                    try:
+                        log_msg_id = await bot_api_copy_message(self.log_channel, target_chat_id, sent_msg.id)
+                        if log_msg_id:
+                            self.cache.save_cached_link(chat_id, msg_id, log_msg_id)
+                    except Exception as api_err:
+                        print(f"Failed to copy to log channel: {log_err} / {api_err}")
 
             # 6. Auto-Delete Schedule
             if sent_msg and not is_admin:

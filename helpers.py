@@ -2,6 +2,7 @@ import re
 import os
 import asyncio
 import subprocess
+import aiohttp
 import config
 
 def is_owner(user_id: int) -> bool:
@@ -108,3 +109,38 @@ def cleanup_media(media_target):
             media_target.close()
         except Exception:
             pass
+
+async def _bot_api_call(method: str, payload: dict):
+    """Fallback to Telegram HTTP Bot API when Pyrogram lacks a cached channel access_hash."""
+    if not config.BOT_TOKEN:
+        return None
+    url = f"https://api.telegram.org/bot{config.BOT_TOKEN}/{method}"
+    async with aiohttp.ClientSession() as session:
+        async with session.post(url, json=payload, timeout=aiohttp.ClientTimeout(total=20)) as resp:
+            data = await resp.json(content_type=None)
+            if resp.status == 200 and data.get("ok"):
+                return data.get("result")
+            raise RuntimeError(f"Bot API {method} failed ({resp.status}): {data.get('description', data)}")
+
+async def bot_api_copy_message(chat_id: int, from_chat_id: int, message_id: int):
+    res = await _bot_api_call("copyMessage", {
+        "chat_id": int(chat_id),
+        "from_chat_id": int(from_chat_id),
+        "message_id": int(message_id),
+    })
+    return res.get("message_id") if isinstance(res, dict) else None
+
+async def bot_api_send_message(chat_id: int, text: str, disable_notification: bool = True):
+    res = await _bot_api_call("sendMessage", {
+        "chat_id": int(chat_id),
+        "text": text,
+        "disable_notification": disable_notification,
+    })
+    return res.get("message_id") if isinstance(res, dict) else None
+
+async def bot_api_forward_messages(chat_id: int, from_chat_id: int, message_ids: list[int]):
+    return await _bot_api_call("forwardMessages", {
+        "chat_id": int(chat_id),
+        "from_chat_id": int(from_chat_id),
+        "message_ids": [int(mid) for mid in message_ids],
+    })

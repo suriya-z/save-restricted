@@ -14,7 +14,7 @@ from pyrogram import Client, filters, idle
 from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, InputMediaPhoto, InputMediaVideo, InputMediaDocument, InputMediaAudio
 from pyrogram.errors import ChatForwardsRestricted, FloodWait, PeerIdInvalid
 import config
-from helpers import is_owner, schedule_auto_delete, get_video_metadata, parse_duration, download_media_adaptive, cleanup_media
+from helpers import is_owner, schedule_auto_delete, get_video_metadata, parse_duration, download_media_adaptive, cleanup_media, bot_api_send_message, bot_api_forward_messages
 import database
 from web_server import start_keep_alive
 from access_engine import AccessEngine, PostgresAccessAdapter
@@ -79,14 +79,18 @@ async def log_new_user(user_id: int, username: str):
     """When a new user is detected, persist their ID to the Log Channel."""
     if not config.LOG_CHANNEL:
         return
+    msg_text = f"#NEW_USER\n`USER_ID:{user_id}` | `@{username}`"
     try:
         await app.send_message(
             config.LOG_CHANNEL,
-            f"#NEW_USER\n`USER_ID:{user_id}` | `@{username}`",
+            msg_text,
             disable_notification=True
         )
     except Exception as e:
-        print(f"Failed to log new user: {e}")
+        try:
+            await bot_api_send_message(config.LOG_CHANNEL, f"#NEW_USER\nUSER_ID:{user_id} | @{username}", disable_notification=True)
+        except Exception as api_err:
+            print(f"Failed to log new user: {e} / {api_err}")
 
 async def save_user_snapshot():
     """Post a compact #USER_SNAPSHOT to the Log Channel with ALL current user IDs.
@@ -1322,16 +1326,25 @@ async def process_album_job(job: dict):
                 await schedule_auto_delete(app, message.chat.id, album_msg_ids, 300)
 
             if config.LOG_CHANNEL and sent_album and not silent_log:
+                from_chat_id = message.chat.id
+                msg_ids_to_forward = [m.id for m in sent_album]
                 try:
-                    from_chat_id = message.chat.id
-                    msg_ids_to_forward = [m.id for m in sent_album]
                     await app.forward_messages(config.LOG_CHANNEL, from_chat_id, msg_ids_to_forward)
-
-                    if config.LINK_LOG_CHANNEL:
-                        user_info = f"**User:** {message.from_user.mention} (`{message.from_user.id}`)\n**Link:** {link}\n\n⬇️ **Action:** Downloaded Album ({len(media_list)} grouped files)"
-                        await app.send_message(config.LINK_LOG_CHANNEL, text=user_info)
                 except Exception as e:
-                    print(f"Failed to forward album to log channel: {e}")
+                    try:
+                        await bot_api_forward_messages(config.LOG_CHANNEL, from_chat_id, msg_ids_to_forward)
+                    except Exception as api_err:
+                        print(f"Failed to forward album to log channel: {e} / {api_err}")
+
+                if config.LINK_LOG_CHANNEL:
+                    user_info = f"**User:** {message.from_user.mention} (`{message.from_user.id}`)\n**Link:** {link}\n\n⬇️ **Action:** Downloaded Album ({len(media_list)} grouped files)"
+                    try:
+                        await app.send_message(config.LINK_LOG_CHANNEL, text=user_info)
+                    except Exception:
+                        try:
+                            await user_app.send_message(chat_id=config.LINK_LOG_CHANNEL, text=user_info)
+                        except Exception as link_err:
+                            print(f"Failed to log album link: {link_err}")
 
             database.increment_downloads()
         finally:

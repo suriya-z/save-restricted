@@ -90,3 +90,34 @@ async def test_ram_streaming_invoked_for_payloads_under_threshold(mock_pipeline)
         bot_client.send_video.assert_awaited_once()
         mock_cleanup.assert_called()
         assert sent.id == 777
+
+@pytest.mark.asyncio
+async def test_log_channel_falls_back_to_bot_api_when_pyrogram_peer_uncached(mock_pipeline):
+    pipeline, bot_client, _, cache_adapter = mock_pipeline
+    sent_video = bot_client.send_video.return_value
+    sent_video.copy = AsyncMock(side_effect=KeyError("Peer id invalid: -1001234567890"))
+
+    source_msg = MagicMock()
+    source_msg.chat.id = -1005555
+    source_msg.id = 125
+    source_msg.photo = None
+    source_msg.document = None
+    source_msg.audio = None
+    source_msg.voice = None
+    source_msg.video = MagicMock(file_size=5 * 1024 * 1024, duration=10, width=1280, height=720, thumbs=None)
+    source_msg.caption = "Fallback test"
+
+    with patch("media_pipeline.download_media_adaptive", new=AsyncMock(return_value="in_memory_buf")), \
+         patch("media_pipeline.cleanup_media"), \
+         patch("media_pipeline.bot_api_copy_message", new=AsyncMock(return_value=8888)) as mock_api_copy:
+
+        sent = await pipeline.deliver_media(
+            source_msg=source_msg,
+            target_chat_id=111,
+            user_id=222,
+            is_admin=True,
+        )
+
+        mock_api_copy.assert_awaited_once_with(-1001234567890, 111, 777)
+        cache_adapter.save_cached_link.assert_called_once_with(-1005555, 125, 8888)
+        assert sent.id == 777
