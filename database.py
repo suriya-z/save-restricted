@@ -12,11 +12,33 @@ def get_pool():
     global _pool
     if _pool is None and SUPABASE_DB_URL:
         try:
-            _pool = ThreadedConnectionPool(minconn=1, maxconn=10, dsn=SUPABASE_DB_URL, cursor_factory=RealDictCursor)
+            _pool = ThreadedConnectionPool(
+                minconn=1,
+                maxconn=10,
+                dsn=SUPABASE_DB_URL,
+                cursor_factory=RealDictCursor,
+                keepalives=1,
+                keepalives_idle=30,
+                keepalives_interval=10,
+                keepalives_count=5,
+            )
         except Exception as e:
             print(f"[DB POOL WARNING] Failed to initialize connection pool: {e}")
             _pool = None
     return _pool
+
+def _conn_alive(conn) -> bool:
+    """Return True if a pooled psycopg2 connection is open and responds to SELECT 1."""
+    if not conn or getattr(conn, "closed", 1):
+        return False
+    try:
+        conn.rollback()
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1")
+            cur.fetchone()
+        return True
+    except psycopg2.Error:
+        return False
 
 @contextmanager
 def get_conn():
@@ -28,10 +50,34 @@ def get_conn():
     pool = get_pool()
     if pool:
         conn = pool.getconn()
+        if not _conn_alive(conn):
+            try:
+                pool.putconn(conn, close=True)
+            except Exception:
+                pass
+            conn = pool.getconn()
+            if not _conn_alive(conn):
+                try:
+                    pool.putconn(conn, close=True)
+                except Exception:
+                    pass
+                conn = psycopg2.connect(SUPABASE_DB_URL, cursor_factory=RealDictCursor)
+                try:
+                    yield conn
+                finally:
+                    conn.close()
+                return
+        broken = False
         try:
             yield conn
+        except (psycopg2.OperationalError, psycopg2.InterfaceError):
+            broken = True
+            raise
         finally:
-            pool.putconn(conn)
+            try:
+                pool.putconn(conn, close=broken or bool(getattr(conn, "closed", 0)))
+            except Exception:
+                pass
     else:
         conn = psycopg2.connect(SUPABASE_DB_URL, cursor_factory=RealDictCursor)
         try:

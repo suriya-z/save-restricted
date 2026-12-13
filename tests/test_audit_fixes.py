@@ -71,3 +71,26 @@ def test_init_db_skips_ddl_when_schema_ready():
     assert "ALTER TABLE" not in executed_sql
     assert "CREATE TABLE" not in executed_sql
     assert "INSERT INTO stats" in executed_sql
+
+def test_get_conn_discards_dead_pooled_connection():
+    import database
+    import psycopg2
+    dead_conn = MagicMock()
+    dead_conn.closed = 0
+    dead_conn.rollback.side_effect = psycopg2.OperationalError("server closed the connection")
+
+    live_conn = MagicMock()
+    live_conn.closed = 0
+    live_cur = MagicMock()
+    live_conn.cursor.return_value.__enter__.return_value = live_cur
+    live_conn.cursor.return_value.__exit__.return_value = False
+
+    mock_pool = MagicMock()
+    mock_pool.getconn.side_effect = [dead_conn, live_conn]
+
+    with patch("database.SUPABASE_DB_URL", "postgresql://test"), patch("database.get_pool", return_value=mock_pool):
+        with database.get_conn() as conn:
+            assert conn is live_conn
+
+    mock_pool.putconn.assert_any_call(dead_conn, close=True)
+    mock_pool.putconn.assert_any_call(live_conn, close=False)
