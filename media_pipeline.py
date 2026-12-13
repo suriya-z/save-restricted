@@ -49,7 +49,7 @@ class MediaPipeline:
                         message_id=cached_log_id
                     )
                     if sent and not is_admin:
-                        schedule_auto_delete(self.bot, target_chat_id, sent.id, 300)
+                        await schedule_auto_delete(self.bot, target_chat_id, sent.id, 300)
                     return sent
                 except Exception as e:
                     print(f"Cache copy failed, falling back to download: {e}")
@@ -182,7 +182,7 @@ class MediaPipeline:
 
             # 6. Auto-Delete Schedule
             if sent_msg and not is_admin:
-                schedule_auto_delete(self.bot, target_chat_id, sent_msg.id, 300)
+                await schedule_auto_delete(self.bot, target_chat_id, sent_msg.id, 300)
 
             return sent_msg
 

@@ -663,10 +663,6 @@ async def handle_album(client: Client, message: Message):
     if not allowed and not is_admin(message.from_user.id):
         await message.reply_text("👑 **GOLD FEATURE EXCLUSIVE** 👑\n\nThe `/album` command is reserved for Gold Members. \nSilver Members have unlimited single downloads, but bulk compilation requires the Gold Tier (69₹/month).")
         return
-        
-    if not config.LOG_CHANNEL:
-        await message.reply_text("❌ The Cloud-Buffer engine requires LOG_CHANNEL to be configured.")
-        return
 
     args = message.text.split()
     if len(args) < 2:
@@ -1270,90 +1266,77 @@ async def process_album_job(job: dict):
             return
             
         total_files = len(media_group)
-        await status_msg.edit_text(f"📦 Found {total_files} files in album. Starting Cloud-Buffer...")
-        
+        await status_msg.edit_text(f"📦 Found {total_files} files in album. Downloading directly...")
+
         media_list = []
-        cache_msg_ids = []
-        
-        for i, item in enumerate(media_group, 1):
-            await status_msg.edit_text(f"☁️ Buffering file {i}/{total_files} to Telegram Cloud...")
-            
-            start_time = time.time()
-            last_update_time = [start_time]
-            
-            file_path = await effective_client.download_media(
-                item,
-                progress=progress_callback,
-                progress_args=(status_msg, f"Downloading File {i}/{total_files}... 📥", start_time, last_update_time)
-            )
-            
-            if not file_path:
-                continue
-                
-            await status_msg.edit_text(f"☁️ Pushing File {i}/{total_files} to Log Channel buffer...")
-            sent_cache = None
-            caption = item.caption if item.caption else ""
-            
-            if config.LOG_CHANNEL:
+        cleanup_paths = []
+        try:
+            for i, item in enumerate(media_group, 1):
+                await status_msg.edit_text(f"📥 Downloading album item {i}/{total_files}...")
+
+                start_time = time.time()
+                last_update_time = [start_time]
+
+                file_path = await effective_client.download_media(
+                    item,
+                    progress=progress_callback,
+                    progress_args=(status_msg, f"Downloading File {i}/{total_files}... 📥", start_time, last_update_time)
+                )
+
+                if not file_path:
+                    continue
+
+                cleanup_paths.append(file_path)
+                caption = item.caption if item.caption else ""
+
                 if item.photo:
-                    sent_cache = await app.send_photo(config.LOG_CHANNEL, photo=file_path, caption="[BUFFER]")
+                    media_list.append(InputMediaPhoto(file_path, caption=caption))
                 elif item.video:
-                    sent_cache = await app.send_video(config.LOG_CHANNEL, video=file_path, caption="[BUFFER]")
-                elif item.document:
-                    sent_cache = await app.send_document(config.LOG_CHANNEL, document=file_path, caption="[BUFFER]")
+                    ext_dur, ext_w, ext_h, ext_thumb = get_video_metadata(file_path)
+                    if ext_thumb:
+                        cleanup_paths.append(ext_thumb)
+                    media_list.append(
+                        InputMediaVideo(
+                            file_path,
+                            caption=caption,
+                            duration=(item.video.duration or 0) or ext_dur,
+                            width=(item.video.width or 0) or ext_w,
+                            height=(item.video.height or 0) or ext_h,
+                            thumb=ext_thumb,
+                        )
+                    )
                 elif item.audio:
-                    sent_cache = await app.send_audio(config.LOG_CHANNEL, audio=file_path, caption="[BUFFER]")
+                    media_list.append(InputMediaAudio(file_path, caption=caption))
                 else:
-                    sent_cache = await app.send_document(config.LOG_CHANNEL, document=file_path, caption="[BUFFER]")
-            
-            if sent_cache:
-                cache_msg_ids.append(sent_cache.id)
-                if item.photo and sent_cache.photo:
-                    media_list.append(InputMediaPhoto(sent_cache.photo.file_id, caption=caption))
-                elif item.video and sent_cache.video:
-                    media_list.append(InputMediaVideo(sent_cache.video.file_id, caption=caption))
-                elif item.document and sent_cache.document:
-                    media_list.append(InputMediaDocument(sent_cache.document.file_id, caption=caption))
-                elif item.audio and sent_cache.audio:
-                    media_list.append(InputMediaAudio(sent_cache.audio.file_id, caption=caption))
-                else:
-                    if sent_cache.document:
-                        media_list.append(InputMediaDocument(sent_cache.document.file_id, caption=caption))
-            
-            if os.path.exists(file_path):
-                os.remove(file_path)
-                
-        if not media_list:
-            await app.send_message(message.chat.id, "❌ Failed to buffer any files from that album.")
-            await status_msg.delete()
-            return
-            
-        await status_msg.edit_text(f"🚀 Delivering completely grouped album ({len(media_list)} items)...")
-        sent_album = await app.send_media_group(message.chat.id, media=media_list)
-        if sent_album and not is_admin(user_id):
-            album_msg_ids = [m.id for m in sent_album]
-            schedule_auto_delete(app, message.chat.id, album_msg_ids, 300)
-        
-        if config.LOG_CHANNEL and sent_album and not silent_log:
-            await status_msg.edit_text("🧹 Mirroring and wiping Cloud-Buffer...")
-            try:
-                from_chat_id = message.chat.id
-                msg_ids_to_forward = [m.id for m in sent_album]
-                await app.forward_messages(config.LOG_CHANNEL, from_chat_id, msg_ids_to_forward)
-                
-                if config.LINK_LOG_CHANNEL:
-                    user_info = f"**User:** {message.from_user.mention} (`{message.from_user.id}`)\n**Link:** {link}\n\n⬇️ **Action:** Downloaded Album ({len(media_list)} grouped files)"
-                    await app.send_message(config.LINK_LOG_CHANNEL, text=user_info)
-            except Exception as e:
-                print(f"Failed to forward album to log channel: {e}")
-                
-            if cache_msg_ids:
+                    media_list.append(InputMediaDocument(file_path, caption=caption))
+
+            if not media_list:
+                await app.send_message(message.chat.id, "❌ Failed to download any files from that album.")
+                await status_msg.delete()
+                return
+
+            await status_msg.edit_text(f"🚀 Delivering grouped album ({len(media_list)} items)...")
+            sent_album = await app.send_media_group(message.chat.id, media=media_list)
+            if sent_album and not is_admin(user_id):
+                album_msg_ids = [m.id for m in sent_album]
+                await schedule_auto_delete(app, message.chat.id, album_msg_ids, 300)
+
+            if config.LOG_CHANNEL and sent_album and not silent_log:
                 try:
-                    await app.delete_messages(config.LOG_CHANNEL, cache_msg_ids)
+                    from_chat_id = message.chat.id
+                    msg_ids_to_forward = [m.id for m in sent_album]
+                    await app.forward_messages(config.LOG_CHANNEL, from_chat_id, msg_ids_to_forward)
+
+                    if config.LINK_LOG_CHANNEL:
+                        user_info = f"**User:** {message.from_user.mention} (`{message.from_user.id}`)\n**Link:** {link}\n\n⬇️ **Action:** Downloaded Album ({len(media_list)} grouped files)"
+                        await app.send_message(config.LINK_LOG_CHANNEL, text=user_info)
                 except Exception as e:
-                    print(f"Failed to delete buffer messages: {e}")
-                    
-        database.increment_downloads()
+                    print(f"Failed to forward album to log channel: {e}")
+
+            database.increment_downloads()
+        finally:
+            for p in cleanup_paths:
+                cleanup_media(p)
         
     except FloodWait as e:
         await app.send_message(message.chat.id, f"FloodWait error. Need to wait {e.value} seconds.")
