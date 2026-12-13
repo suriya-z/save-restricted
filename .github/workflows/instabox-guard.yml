@@ -1,0 +1,25 @@
+name: InstaBox Guard
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone instabox-guard
+        run: git clone --depth 1 https://github.com/Shine8592/instabox-guard.git /tmp/instabox-guard
+
+      - name: Ping public health endpoint (reset 30m idle timer)
+        if: ${{ secrets.INSTABOX_PUBLIC_URL != '' }}
+        continue-on-error: true
+        run: curl -fsS --max-time 20 "${{ secrets.INSTABOX_PUBLIC_URL }}" || true
+
+      - name: Run instabox-guard
+        env:
+          INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
+          INSTABOX_MACHINE_ID: ${{ secrets.INSTABOX_MACHINE_ID }}
+          INSTABOX_MACHINE_NAME: save-restricted
+        run: python3 /tmp/instabox-guard/instabox_guard.py --threshold 95
