@@ -22,4 +22,4 @@ jobs:
           INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
           INSTABOX_MACHINE_ID: ${{ secrets.INSTABOX_MACHINE_ID }}
           INSTABOX_MACHINE_NAME: save-restricted
-        run: python3 /tmp/instabox-guard/instabox_guard.py --threshold 95
+        run: python3 /tmp/instabox-guard/instabox_guard.py --threshold 85
