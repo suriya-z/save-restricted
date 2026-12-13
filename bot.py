@@ -1145,7 +1145,7 @@ async def login_conversation(client: Client, message: Message):
             try: await temp_client.disconnect()
             except: pass
             await message.reply_text(f"❌ Wrong 2FA: `{e}`\n\nStart over with /donate_account")
-@app.on_message(filters.incoming & ~filters.me & filters.regex(TG_LINK_REGEX) & filters.private & ~filters.command(["dump", "clone", "watch", "start", "login", "logout", "silent"]))
+@app.on_message(filters.incoming & ~filters.me & filters.regex(TG_LINK_REGEX) & filters.private & ~filters.command(["album", "dump", "clone", "watch", "start", "login", "logout", "silent"]))
 async def handle_link(client: Client, message: Message):
     if not is_authorized(message.from_user.id):
         await message.reply_text("You are not authorized to use this bot.")
@@ -1357,10 +1357,13 @@ async def process_album_job(job: dict):
         
     except FloodWait as e:
         await app.send_message(message.chat.id, f"FloodWait error. Need to wait {e.value} seconds.")
-    except PeerIdInvalid:
+    except (PeerIdInvalid, KeyError):
         await app.send_message(message.chat.id, f"⚠️ **Access Denied:** I haven't joined the restricted group/channel for this link yet!\n\n👉 **Please send me the Invite Link (e.g. `https://t.me/+...`) so I can join it first!** Once I join, you can send me the post link again.")
     except Exception as e:
-        await app.send_message(message.chat.id, f"An error occurred while processing album {link}: `{e}`")
+        if "peer id invalid" in str(e).lower():
+            await app.send_message(message.chat.id, f"⚠️ **Access Denied:** I haven't joined the restricted group/channel for this link yet!\n\n👉 **Please send me the Invite Link (e.g. `https://t.me/+...`) so I can join it first!** Once I join, you can send me the post link again.")
+        else:
+            await app.send_message(message.chat.id, f"An error occurred while processing album {link}: `{e}`")
 
     await status_msg.delete()
 
@@ -1510,10 +1513,13 @@ async def process_download_job(job: dict):
         except FloodWait as e:
             await app.send_message(message.chat.id, f"FloodWait error. Need to wait {e.value} seconds.")
             await asyncio.sleep(e.value)
-        except PeerIdInvalid:
+        except (PeerIdInvalid, KeyError):
             await app.send_message(message.chat.id, f"⚠️ **Access Denied:** I haven't joined the restricted group/channel for this link yet!\n\n👉 **Please send me the Invite Link (e.g. `https://t.me/+...`) so I can join it first!** Once I join, you can send me the post link again.")
         except Exception as e:
-            await app.send_message(message.chat.id, f"An error occurred while processing {link}: `{e}`")
+            if "peer id invalid" in str(e).lower():
+                await app.send_message(message.chat.id, f"⚠️ **Access Denied:** I haven't joined the restricted group/channel for this link yet!\n\n👉 **Please send me the Invite Link (e.g. `https://t.me/+...`) so I can join it first!** Once I join, you can send me the post link again.")
+            else:
+                await app.send_message(message.chat.id, f"An error occurred while processing {link}: `{e}`")
 
     await status_msg.delete()
 
@@ -1623,7 +1629,7 @@ async def main():
     print("Caching all local chats to prevent PeerIdInvalid errors... (Please wait)")
     try:
         dialogs = 0
-        async for dialog in user_app.get_dialogs(limit=500):
+        async for dialog in user_app.get_dialogs():
             dialogs += 1
         print(f"\u2705 Successfully cached {dialogs} user dialogs!")
     except Exception as e:
