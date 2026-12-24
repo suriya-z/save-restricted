@@ -499,7 +499,7 @@ BUY_PREMIUM_PITCH = """
 Tired of restrictions? Upgrade your account and dominate Telegram with the ultimate proxy-speed downloader!
 
 💎 **Silver Plan (49₹ / Month)**
-  • ♾️ **Unlimited Downloads:** No more 500MB daily limits or 100MB file blocks!
+  • ♾️ **Unlimited Downloads:** No more 2GB daily limits or 500MB file blocks!
   • 🚀 **Maximum Speed:** Uncap your bandwidth with parallel chunking.
 
 👑 **Gold Plan (69₹ / Month)**
@@ -574,7 +574,7 @@ async def plan_handler(client: Client, message: Message):
     txt = f"💎 **Your Current Subscription:**\n\n**Tier:** `{tier}`\n"
     if tier == "Free":
         used_mb = round(used / (1024*1024), 2)
-        txt += f"**Daily Usage:** `{used_mb}MB / 500MB`\n\n"
+        txt += f"**Daily Usage:** `{used_mb}MB / 2048MB (2GB)`\n\n"
         txt += BUY_PREMIUM_PITCH
     else:
         txt += f"**Status:** `Unlimited Downloads Active`\n"

@@ -33,8 +33,8 @@ class PostgresAccessAdapter:
         with self.db.get_conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "UPDATE users SET daily_bytes = daily_bytes + %s WHERE user_id = %s",
-                    (byte_count, user_id)
+                    "UPDATE users SET daily_bytes = CASE WHEN last_used_date < CURRENT_DATE THEN %s ELSE daily_bytes + %s END, last_used_date = CURRENT_DATE WHERE user_id = %s",
+                    (byte_count, byte_count, user_id)
                 )
             conn.commit()
 
@@ -43,8 +43,8 @@ class AccessEngine:
     Deep Access & Quota Seam.
     Encapsulates Owner God Mode, Free/Gold tier capabilities, and quota invariants.
     """
-    FREE_SINGLE_FILE_LIMIT = 100 * 1024 * 1024  # 100MB
-    FREE_DAILY_LIMIT = 500 * 1024 * 1024        # 500MB
+    FREE_SINGLE_FILE_LIMIT = 500 * 1024 * 1024  # 500MB
+    FREE_DAILY_LIMIT = 2048 * 1024 * 1024       # 2GB
 
     def __init__(self, adapter: AccessAdapter, owner_ids: Optional[List[int]] = None):
         self.adapter = adapter
@@ -71,9 +71,9 @@ class AccessEngine:
         # 3. Quota Limits for Free Tier
         if tier == "free":
             if file_size_bytes > self.FREE_SINGLE_FILE_LIMIT:
-                return False, "File exceeds 100MB single-file limit for Free users."
+                return False, "File exceeds 500MB single-file limit for Free users."
             if daily_bytes + file_size_bytes > self.FREE_DAILY_LIMIT:
-                return False, "This download puts you over your 500MB daily Free limit."
+                return False, "This download puts you over your 2GB daily Free limit."
 
         return True, ""
 

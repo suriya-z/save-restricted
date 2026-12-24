@@ -325,10 +325,10 @@ def check_and_update_limit(user_id: int, file_size_bytes: int) -> tuple[bool, st
             
             # 3. Check Free Limits
             if tier == 'free':
-                if file_size_bytes > 100 * 1024 * 1024:
-                    return False, "File exceeds **100MB** single-file limit for Free users."
-                if daily_bytes + file_size_bytes > 500 * 1024 * 1024:
-                    return False, "This file puts you over your **500MB** daily Free limit."
+                if file_size_bytes > 500 * 1024 * 1024:
+                    return False, "File exceeds **500MB** single-file limit for Free users."
+                if daily_bytes + file_size_bytes > 2048 * 1024 * 1024:
+                    return False, "This file puts you over your **2GB** daily Free limit."
             
             # 4. If approved, add bytes
             cur.execute("UPDATE users SET daily_bytes = daily_bytes + %s WHERE user_id = %s", (file_size_bytes, user_id))
@@ -340,9 +340,15 @@ def get_user_plan(user_id: int) -> dict:
         with conn.cursor() as cur:
             # Clean expired first
             cur.execute("UPDATE users SET tier = 'free', premium_expiry = NULL WHERE premium_expiry < NOW() AND tier != 'free'")
-            
+            # Reset daily usage on a new day so midnight rolls reset quotas cleanly
+            cur.execute(
+                "UPDATE users SET daily_bytes = 0, last_used_date = CURRENT_DATE WHERE user_id = %s AND last_used_date < CURRENT_DATE",
+                (user_id,)
+            )
             cur.execute("SELECT tier, daily_bytes, premium_expiry FROM users WHERE user_id = %s", (user_id,))
-            return cur.fetchone() or {"tier": "free", "daily_bytes": 0, "premium_expiry": None}
+            row = cur.fetchone()
+        conn.commit()
+    return row or {"tier": "free", "daily_bytes": 0, "premium_expiry": None}
 
 def generate_key(key_string: str, tier: str, days: int):
     with get_conn() as conn:
