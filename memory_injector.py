@@ -1,12 +1,13 @@
 import asyncio
 import math
+import random
 import time
 import os
 from pyrogram import Client
 from pyrogram.raw.functions.upload import GetFile
 from pyrogram.raw.types import InputDocumentFileLocation, InputPhotoFileLocation
 from pyrogram.file_id import FileId, FileType
-from pyrogram.errors import FloodWait
+from pyrogram.errors import FloodWait, FileMigrate
 
 class HydraDownloader:
     """
@@ -22,7 +23,6 @@ class HydraDownloader:
 
     async def get_shard(self, file_id_obj, offset: int, limit: int, file_type: FileType):
         """Fetches a specific memory shard directly via MTProto using a Swarm Worker."""
-        import random
         worker = random.choice(self.apps) # Multiplexing the load!
         
         # Cryptographic Skeleton Key parsing based on file type
@@ -59,7 +59,12 @@ class HydraDownloader:
                 print(f"Swarm Worker {worker.name} hit FloodWait, sleeping {e.value}s...")
                 await asyncio.sleep(e.value + 1)
                 retries -= 1
+            except FileMigrate:
+                # Fail fast: cross-DC shards cannot be fetched on the home DC session
+                raise
             except Exception as e:
+                if "FILE_MIGRATE" in str(e):
+                    raise
                 print(f"Swarm Worker {worker.name} failed shard at offset {offset}: {e}")
                 retries -= 1
         return offset, b""
@@ -70,7 +75,7 @@ class HydraDownloader:
             return None
         
         file_id = media.file_id
-        file_size = getattr(media, "file_size", getattr(media, "file_size", 0))
+        file_size = getattr(media, "file_size", 0) or 0
         
         if file_size == 0 or file_size < 1024 * 1024 * 5: # If < 5MB, revert to normal speed (overhead not worth it)
             return await self.apps[0].download_media(message, progress=progress_callback, progress_args=progress_args)

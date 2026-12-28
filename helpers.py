@@ -12,10 +12,7 @@ async def schedule_auto_delete(client, chat_id: int, message_ids, delay_seconds:
     async def _delete():
         await asyncio.sleep(delay_seconds)
         try:
-            if isinstance(message_ids, list):
-                await client.delete_messages(chat_id, message_ids)
-            else:
-                await client.delete_messages(chat_id, message_ids)
+            await client.delete_messages(chat_id, message_ids)
         except Exception as e:
             print(f'Auto-delete error: {e}')
     asyncio.create_task(_delete())
@@ -110,17 +107,21 @@ def cleanup_media(media_target):
         except Exception:
             pass
 
+_bot_api_session = None
+
 async def _bot_api_call(method: str, payload: dict):
     """Fallback to Telegram HTTP Bot API when Pyrogram lacks a cached channel access_hash."""
+    global _bot_api_session
     if not config.BOT_TOKEN:
         return None
+    if _bot_api_session is None or _bot_api_session.closed:
+        _bot_api_session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20))
     url = f"https://api.telegram.org/bot{config.BOT_TOKEN}/{method}"
-    async with aiohttp.ClientSession() as session:
-        async with session.post(url, json=payload, timeout=aiohttp.ClientTimeout(total=20)) as resp:
-            data = await resp.json(content_type=None)
-            if resp.status == 200 and data.get("ok"):
-                return data.get("result")
-            raise RuntimeError(f"Bot API {method} failed ({resp.status}): {data.get('description', data)}")
+    async with _bot_api_session.post(url, json=payload) as resp:
+        data = await resp.json(content_type=None)
+        if resp.status == 200 and data.get("ok"):
+            return data.get("result")
+        raise RuntimeError(f"Bot API {method} failed ({resp.status}): {data.get('description', data)}")
 
 async def bot_api_copy_message(chat_id: int, from_chat_id: int, message_id: int):
     res = await _bot_api_call("copyMessage", {

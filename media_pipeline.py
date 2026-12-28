@@ -1,3 +1,4 @@
+import asyncio
 import os
 from types import SimpleNamespace
 from typing import Optional, Any
@@ -126,7 +127,7 @@ class MediaPipeline:
                 )
             elif source_msg.video:
                 if isinstance(file_target, str):
-                    ext_dur, ext_w, ext_h, ext_thumb = get_video_metadata(file_target)
+                    ext_dur, ext_w, ext_h, ext_thumb = await asyncio.to_thread(get_video_metadata, file_target)
                     v_duration = (source_msg.video.duration or 0) or ext_dur
                     v_width = (source_msg.video.width or 0) or ext_w
                     v_height = (source_msg.video.height or 0) or ext_h

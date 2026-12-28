@@ -222,11 +222,20 @@ def get_all_sessions() -> dict:
             return {r["user_id"]: r["session_string"] for r in rows}
 
 def is_banned(user_id: int) -> bool:
+    import time
+    now = time.monotonic()
+    cached = _BAN_CACHE.get(user_id)
+    if cached and cached[1] > now:
+        return cached[0]
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT banned FROM users WHERE user_id = %s", (user_id,))
             row = cur.fetchone()
-            return bool(row and row["banned"])
+            val = bool(row and row["banned"])
+    if len(_BAN_CACHE) > 4096:
+        _BAN_CACHE.clear()
+    _BAN_CACHE[user_id] = (val, now + 60.0)
+    return val
 
 def set_ban(user_id: int, status: bool) -> bool:
     with get_conn() as conn:
@@ -237,6 +246,7 @@ def set_ban(user_id: int, status: bool) -> bool:
             )
             updated = cur.rowcount
         conn.commit()
+    _BAN_CACHE[user_id] = (bool(status), __import__("time").monotonic() + 60.0)
     return updated > 0
 
 def set_silent(user_id: int, status: bool) -> bool:
@@ -392,6 +402,9 @@ def redeem_key(user_id: int, key_string: str) -> tuple[bool, str]:
 
 import hashlib
 
+_BAN_CACHE: dict[int, tuple[bool, float]] = {}
+_LINK_CACHE_MEM: dict[str, int] = {}
+
 def _hash_link(chat_id, msg_id):
     raw = f"{chat_id}_{msg_id}"
     return hashlib.md5(raw.encode()).hexdigest()
@@ -399,17 +412,27 @@ def _hash_link(chat_id, msg_id):
 def get_cached_link(chat_id, msg_id) -> int:
     """Returns the message ID in the log channel if it exists, else None."""
     link_hash = _hash_link(chat_id, msg_id)
+    hit = _LINK_CACHE_MEM.get(link_hash)
+    if hit is not None:
+        return hit
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT log_msg_id FROM link_cache WHERE link_hash = %s", (link_hash,))
             row = cur.fetchone()
             if row:
-                return row["log_msg_id"]
+                msg_log_id = row["log_msg_id"]
+                if len(_LINK_CACHE_MEM) > 8192:
+                    _LINK_CACHE_MEM.clear()
+                _LINK_CACHE_MEM[link_hash] = msg_log_id
+                return msg_log_id
     return None
 
 def save_cached_link(chat_id, msg_id, log_msg_id: int):
     """Saves a successfully logged file into the Zero-Byte cache."""
     link_hash = _hash_link(chat_id, msg_id)
+    if len(_LINK_CACHE_MEM) > 8192:
+        _LINK_CACHE_MEM.clear()
+    _LINK_CACHE_MEM[link_hash] = log_msg_id
     try:
         with get_conn() as conn:
             with conn.cursor() as cur:

@@ -1400,24 +1400,22 @@ async def process_download_job(job: dict):
 
             user_msg = None
             try:
-                # Always resolve the specific peer first — works for ANY channel
-                # the user is a member of, regardless of dialog history depth.
-                # This calls channels.GetChannels directly, no dialog scan needed.
-                try:
-                    await downloader.get_chat(chat_id)
-                except Exception:
-                    pass
                 user_msg = await downloader.get_messages(chat_id, msg_id)
             except Exception as e:
                 err_str = str(e).lower()
                 if "invalid" in err_str or "peer_id" in err_str:
-                    # Try without -100 prefix
+                    # Resolve peer directly on cache miss, then try raw ID / shared client
                     try:
-                        raw_id = int(str(chat_id).replace("-100", ""))
-                        user_msg = await downloader.get_messages(raw_id, msg_id)
+                        await downloader.get_chat(chat_id)
+                        user_msg = await downloader.get_messages(chat_id, msg_id)
                     except Exception:
                         pass
-                    # If personal client still failed, fall back to shared user_app
+                    if not user_msg:
+                        try:
+                            raw_id = int(str(chat_id).replace("-100", ""))
+                            user_msg = await downloader.get_messages(raw_id, msg_id)
+                        except Exception:
+                            pass
                     if not user_msg and downloader is not user_app:
                         try:
                             user_msg = await user_app.get_messages(chat_id, msg_id)
@@ -1473,15 +1471,6 @@ async def process_download_job(job: dict):
             start_time = time.time()
             last_update_time = [start_time]
 
-            # --- Cryptographic Re-Keying Intercept ---
-            try:
-                import pyrogram
-                from pyrogram.raw.functions.messages import GetMessages
-                print("🔑 Attempting Cryptographic File Reference Re-Keying...")
-                await downloader.invoke(GetMessages(id=[pyrogram.raw.types.InputMessageID(id=msg_id)]))
-            except Exception as e:
-                print(f"Re-Keying skip: {e}")
-
             sent_msg = await media_pipeline.deliver_media(
                 source_msg=user_msg,
                 target_chat_id=message.chat.id,
@@ -1519,30 +1508,28 @@ async def process_download_job(job: dict):
 
     await status_msg.delete()
 
-async def queue_worker():
-    """Background worker that processes download jobs one at a time."""
+async def queue_worker(max_concurrent: int = 4):
+    """Background dispatcher running up to `max_concurrent` download jobs in parallel."""
+    sem = asyncio.Semaphore(max_concurrent)
+
+    async def _run(job: dict):
+        user_id = job["user_id"]
+        async with sem:
+            try:
+                if user_id in QUEUE_LIST:
+                    QUEUE_LIST.remove(user_id)
+                if job.get("type") == "album":
+                    await process_album_job(job)
+                else:
+                    await process_download_job(job)
+            except Exception as e:
+                print(f"Queue worker error: {e}")
+            finally:
+                DOWNLOAD_QUEUE.task_done()
+
     while True:
         job = await DOWNLOAD_QUEUE.get()
-        user_id = job["user_id"]
-        try:
-            # Remove from position tracker
-            if user_id in QUEUE_LIST:
-                QUEUE_LIST.remove(user_id)
-            # Notify remaining users in queue of updated positions
-            # (best-effort, silent if edit fails)
-            for i, uid in enumerate(QUEUE_LIST):
-                pos_job = None
-                # We can't easily look up the status_msg here, so position updates
-                # are shown when each job starts instead
-                pass
-            if job.get("type") == "album":
-                await process_album_job(job)
-            else:
-                await process_download_job(job)
-        except Exception as e:
-            print(f"Queue worker error: {e}")
-        finally:
-            DOWNLOAD_QUEUE.task_done()
+        asyncio.create_task(_run(job))
 
 
 async def silent_download_and_send(user_msg: Message, dest_user_id: int):
