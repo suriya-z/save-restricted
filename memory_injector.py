@@ -3,6 +3,7 @@ import math
 import os
 import random
 import time
+import uuid
 from pyrogram import Client, raw
 from pyrogram.errors import FileMigrate, FloodWait
 from pyrogram.file_id import FileId, FileType
@@ -12,6 +13,7 @@ from pyrogram.session import Auth, Session
 
 # Cache authorized DC auth keys per (client_id, dc_id) to skip repeat Export/ImportAuthorization handshakes
 _DC_AUTH_CACHE: dict[tuple[int, int], bytes] = {}
+_DC_AUTH_LOCKS: dict[tuple[int, int], asyncio.Lock] = {}
 
 
 class HydraDownloader:
@@ -37,10 +39,32 @@ class HydraDownloader:
             auth_key = await client.storage.auth_key()
             imported = True
         else:
-            auth_key = _DC_AUTH_CACHE.get(cache_key)
-            imported = auth_key is not None
-            if not auth_key:
-                auth_key = await Auth(client, target_dc, test_mode).create()
+            lock = _DC_AUTH_LOCKS.setdefault(cache_key, asyncio.Lock())
+            async with lock:
+                auth_key = _DC_AUTH_CACHE.get(cache_key)
+                imported = auth_key is not None
+                if not auth_key:
+                    auth_key = await Auth(client, target_dc, test_mode).create()
+                    sessions: list[Session] = []
+                    try:
+                        s0 = Session(client, target_dc, auth_key, test_mode, is_media=True)
+                        await s0.start()
+                        exported = await client.invoke(raw.functions.auth.ExportAuthorization(dc_id=target_dc))
+                        await s0.invoke(raw.functions.auth.ImportAuthorization(id=exported.id, bytes=exported.bytes))
+                        _DC_AUTH_CACHE[cache_key] = auth_key
+                        sessions.append(s0)
+                        for _ in range(max(0, count - 1)):
+                            s = Session(client, target_dc, auth_key, test_mode, is_media=True)
+                            await s.start()
+                            sessions.append(s)
+                        return sessions
+                    except Exception:
+                        for s in sessions:
+                            try:
+                                await s.stop()
+                            except Exception:
+                                pass
+                        raise
 
         sessions: list[Session] = []
         try:
@@ -119,7 +143,8 @@ class HydraDownloader:
         output_dir = "downloads/"
         os.makedirs(output_dir, exist_ok=True)
         raw_file_name = getattr(media, "file_name", f"{message.id}_{file_id[:10]}") or f"{message.id}_{file_id[:10]}"
-        out_path = os.path.join(output_dir, os.path.basename(raw_file_name))
+        safe_name = os.path.basename(raw_file_name)
+        out_path = os.path.join(output_dir, f"{uuid.uuid4().hex[:12]}_{safe_name}")
 
         sessions: list[Session] = []
         target_dc = getattr(file_id_obj, "dc_id", None)

@@ -1,4 +1,5 @@
 import os
+import time
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from psycopg2.pool import ThreadedConnectionPool
@@ -222,7 +223,6 @@ def get_all_sessions() -> dict:
             return {r["user_id"]: r["session_string"] for r in rows}
 
 def is_banned(user_id: int) -> bool:
-    import time
     now = time.monotonic()
     cached = _BAN_CACHE.get(user_id)
     if cached and cached[1] > now:
@@ -246,7 +246,7 @@ def set_ban(user_id: int, status: bool) -> bool:
             )
             updated = cur.rowcount
         conn.commit()
-    _BAN_CACHE[user_id] = (bool(status), __import__("time").monotonic() + 60.0)
+    _BAN_CACHE[user_id] = (bool(status), time.monotonic() + 60.0)
     return updated > 0
 
 def set_silent(user_id: int, status: bool) -> bool:

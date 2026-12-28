@@ -502,7 +502,7 @@ async def redeem_handler(client: Client, message: Message):
 @app.on_message(filters.incoming & ~filters.me & filters.command("myplan") & filters.private)
 async def plan_handler(client: Client, message: Message):
     if is_admin(message.from_user.id):
-        await message.reply_text("**Your Current Subscription:**\n\n**Tier:* `Gold (Owner God Mode)`\n**Status:* `Unlimited Downloads Actived")
+        await message.reply_text("**Your Current Subscription:**\n\n**Tier:** `Gold (Owner God Mode)`\n**Status:** `Unlimited Downloads Active`")
         return
     plan = database.get_user_plan(message.from_user.id)
     tier = plan["tier"].title()
@@ -944,7 +944,7 @@ async def login_conversation(client: Client, message: Message):
                     TEMP_CLIENTS.pop(uid, None)
                     try:
                         await temp_client.disconnect()
-                    except:
+                    except Exception:
                         pass
                     await message.reply_text(f"❌ Could not resend code: `{resend_err}`\n\nPlease start again with /login")
             else:
@@ -952,7 +952,7 @@ async def login_conversation(client: Client, message: Message):
                 TEMP_CLIENTS.pop(uid, None)
                 try:
                     await temp_client.disconnect()
-                except:
+                except Exception:
                     pass
                 await message.reply_text(f"❌ Invalid OTP: `{e}`\n\nPlease start again with /login")
 
@@ -982,7 +982,7 @@ async def login_conversation(client: Client, message: Message):
             TEMP_CLIENTS.pop(uid, None)
             try:
                 await temp_client.disconnect()
-            except:
+            except Exception:
                 pass
             await message.reply_text(f"❌ Wrong 2FA password: `{e}`\n\nPlease start again with /login")
 
@@ -1163,22 +1163,22 @@ async def process_album_job(job: dict):
         user_msg = None
         
         try:
-            try:
-                await effective_client.get_chat(effective_chat_id)
-            except Exception:
-                pass
             user_msg = await effective_client.get_messages(effective_chat_id, msg_id)
         except Exception as e:
             err_str = str(e).lower()
             if "invalid" in err_str or "peer_id" in err_str:
-                # Try without -100 prefix
                 try:
-                    raw_id = int(str(chat_id).replace("-100", ""))
-                    user_msg = await effective_client.get_messages(raw_id, msg_id)
-                    effective_chat_id = raw_id
+                    await effective_client.get_chat(effective_chat_id)
+                    user_msg = await effective_client.get_messages(effective_chat_id, msg_id)
                 except Exception:
                     pass
-                # If personal client still failed, fall back to shared user_app
+                if not user_msg:
+                    try:
+                        raw_id = int(str(chat_id).replace("-100", ""))
+                        user_msg = await effective_client.get_messages(raw_id, msg_id)
+                        effective_chat_id = raw_id
+                    except Exception:
+                        pass
                 if not user_msg and effective_client is not user_app:
                     try:
                         user_msg = await user_app.get_messages(chat_id, msg_id)
@@ -1234,7 +1234,7 @@ async def process_album_job(job: dict):
                 if item.photo:
                     media_list.append(InputMediaPhoto(file_path, caption=caption))
                 elif item.video:
-                    ext_dur, ext_w, ext_h, ext_thumb = get_video_metadata(file_path)
+                    ext_dur, ext_w, ext_h, ext_thumb = await asyncio.to_thread(get_video_metadata, file_path)
                     if ext_thumb:
                         cleanup_paths.append(ext_thumb)
                     media_list.append(
